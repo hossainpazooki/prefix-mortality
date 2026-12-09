@@ -2752,3 +2752,24 @@ configurations and FAIL on vLLM at block 32. Block 128 stays `[STRETCH]`: regist
 0053's readings stand as corrected above; its decisions are unchanged. Twenty-four validated
 hypotheses stand: controls are not hypotheses. The 2026-10-23 reopening of Phase 1 ends here, and
 the post is next.
+
+### 0055 — 2026-12-09 — Two sentences corrected: 0041's first request carries the system text and the tools, not the greeting; 0033's cells hold 5 trials
+
+prior-entries-sha256: 063079317b6ab870efb109f01969bf18f253bedb3a5c5b169c33a57e40ae6b61
+
+**Descriptive.** No run, no hypothesis, no verdict. In the form of 0034: entries are immutable, and
+the two sentences below are superseded here. Evidence for the first row is a count over the
+committed records of 0041's two one-slot runs, `20261012T012934Z…` (qwen) and `20261012T014430Z…`
+(llama), and the stored request each run opens every conversation with; for the second, a count
+over the committed records of the four runs 0033 names (`corpus/live/m1q17`, `corpus/live/vm1`).
+
+| entry | sentence | corrected, from the committed records |
+|---|---|---|
+| 0041 | "C = 1: first request of every conversation after the first", "4,830 reused — the system text, the tools and the greeting, held from the previous conversation", and 5,615 on llama. | The request carries the system text and the tools alone, as 0038 registered: the greeting is the turn it asks for. Counted: in each run all 50 conversations open with one stored request, one system message and 14 tools, of 4,831 tokens on qwen and 5,616 on llama (`cache_n` + `prompt_n`). The 49 after the first reused 4,830 and 5,615: the previous conversation's prompt holds the request whole, so the reuse is one below its length (0003, as 0038's policy reads it). The first conversation's own first request reused 0. `20261012T185003Z…`, the llama run of record since 0047, gives llama's counts again. |
+| 0033 | "10 trials per cell; a single number means all 10 agreed" | 5 trials per cell, and a single number means all 5 agreed. Each column of the table is one run, and each of the four runs holds 5 repetitions at each of the 13 sites, 65 trials (0025, 0030). Recomputed from the runs' records at 5 trials per cell, every cell of the table stands as printed. 0032's "10 trials per site per engine" pools an engine's two runs and stands. |
+
+0042's sentence that the head of a compaction holds "the system text, the tools, the greeting and
+the first user message" is about a later request, and stands.
+
+**Status.** Descriptive; it changes no verdict, no hypothesis and no figure outside the two rows.
+Twenty-four validated hypotheses stand.

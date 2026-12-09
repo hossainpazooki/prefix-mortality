@@ -38,7 +38,10 @@ the family's key-order prediction withdrawn by reading (both servers rebuild eve
 request's `tools` field before the template sees it; a `tools` key in `chat_template_kwargs`
 bypasses that, and no driver sends one), and 0036's "the template normalises" corrected to the
 servers. Entry 0054 records the thirteenth refuter's pass: 0052 `[VALIDATED]`, 0053's render
-length and the reach of its two source readings corrected, three sentences recast.
+length and the reach of its two source readings corrected, three sentences recast. Entry 0055
+(descriptive) corrects two sentences: in 0041, a conversation's first request carries the system
+text and the tools alone, and after the first conversation its reuse is one below its length; in
+0033, each cell of the table holds 5 trials, not 10.
 
 ## Rules
 - The chassis is copied from lag-ladder, not shared. Never import `lag_ladder`, `linear_ceiling` or
