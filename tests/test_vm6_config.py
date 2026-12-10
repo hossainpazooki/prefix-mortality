@@ -93,9 +93,9 @@ def _write(tmp_path, name, text):
     return p
 
 
-def test_the_committed_family_file_loads_unregistered_with_every_pin():
+def test_the_committed_family_file_loads_registered_by_0056_with_every_pin():
     f = load_vq06_config(REPO_ROOT / "config" / "vq06.toml", REPO_ROOT)
-    assert f.registered_by == ""
+    assert f.registered_by == "0056"
     assert f.model.family == "qwen06" and f.served_model_name == "qwen3-0.6b"
     assert f.model.hf_repo == "Qwen/Qwen3-0.6B" and f.model.revision == "c1899de289a04d12100db370d81485cdf75e47ca"
     assert {x.name for x in f.model.files} == {"model.safetensors", "config.json", "tokenizer.json",

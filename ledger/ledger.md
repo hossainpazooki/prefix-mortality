@@ -2773,3 +2773,138 @@ the first user message" is about a later request, and stands.
 
 **Status.** Descriptive; it changes no verdict, no hypothesis and no figure outside the two rows.
 Twenty-four validated hypotheses stand.
+
+### 0056 — 2026-12-09 — A fifth family on vLLM, served with adapters: Qwen3-0.6B and two public LoRA adapters, controls registered
+
+prior-entries-sha256: 62075de48c44e3f03026b6ce18eb92250babeff481dddb38c3cfff6ba1c8e5db
+
+**Registers** `config/vq06.toml`, now `registered_by = "0056"`: the family `qwen06`, Qwen3-0.6B served
+by the vLLM build of 0022 with two LoRA adapters loaded at run time. It is the first family served with
+adapters; 0040 recorded "a LoRA change (no adapters here)" as not measured. `config/vllm.toml` stays
+byte-identical to its registered text, since every V record hashes it, so the family, its adapters and
+the server's own arguments live in a file of their own. No hypothesis is registered and no verdict cell
+is added: the controls' outcome is PASS, FAILED CONTROL or NOT MEASURABLE, and a later entry states it
+from `summarize_vm6` output. `config/vm6.toml` is registered by 0057, pushed with this entry.
+
+**Instrument.**
+
+| part | value |
+|---|---|
+| engine | vLLM `b6d8e8afd985f5711eee68e343d2ce908d166488` (0022), unchanged: CPU backend, dtype bfloat16, `VLLM_CPU_KVCACHE_SPACE=4`, `--max-model-len 16384`, `--enforce-eager`, `--enable-prompt-tokens-details`. `GET /version` must report `0.31.1rc1.dev8+gb6d8e8afd`. |
+| server arguments | Registered in the file, in full: `--served-model-name qwen3-0.6b --dtype bfloat16 --max-model-len 16384 --enforce-eager --enable-prompt-tokens-details --block-size 32 --host 127.0.0.1 --port 8081 --enable-lora --max-loras 4 --max-cpu-loras 64 --max-lora-rank 8 --disable-log-stats`, with `VLLM_ALLOW_RUNTIME_LORA_UPDATING=True` beside the KV space. A run under other arguments is not a registered run; `python -m prefix_mortality.vm6 serve-args` prints them and the run script starts the server from that output. `--disable-log-stats` keeps the periodic statistics out of the server log; the KV pool is still printed once at start (KV capacity). Block 32 only. |
+| model, family `qwen06` | `Qwen/Qwen3-0.6B` at revision `c1899de289a04d12100db370d81485cdf75e47ca` (the owner's; Apache-2.0), bf16 safetensors, seven files each pinned by sha256: `model.safetensors`, `config.json`, `tokenizer.json`, `tokenizer_config.json`, `generation_config.json`, `vocab.json`, `merges.txt`. Served as `qwen3-0.6b`. |
+| adapters | `meow`: `vllm/Qwen3-0.6B-Meow-LoRA` at `cb7cfa7c6f4e8fd7ed9d917a1ffa8dc64b865178`; `woof`: `vllm/Qwen3-0.6B-Woof-LoRA` at `6d13b4e5a64e7d4d35428114acc6210f9424d2ee`. Both published by the vLLM project (MIT) as test adapters; two files each pinned by sha256. Rank 8, alpha 16, on the q, k, v, o, gate, up and down projections; `adapter_config.json` is byte-identical in the two, so the weights alone tell them apart. The weights are PyTorch pickle files, which the pin opens with `weights_only=True`. The driver hashes every local file and refuses a mismatch. |
+| loading | `POST /v1/load_lora_adapter` with a name and a path; nothing is ever unloaded. The fix of upstream #64570 (a KeyError when a name is unloaded and loaded again while its requests are in flight; fixed by #64616, `eecf8dbb2b`) is not in the pin, and at the pin an unload reaches the frontend only. A record names an adapter's folder by a label (`adapters/<folder>`, `work/pet-k`), never by its full path. |
+| machine | The Mac mini of 0022. |
+
+**Capacity.** No name is unloaded, so every name a run uses stays loaded until the server stops: 3 in
+this run (`meow`, `woof`, `meow-twin`), at most 2 in three of 0057's cells, and 7 in its two reload
+cells (`meow`, `woof` and one `pet-k` per trial). The worker re-reads an adapter from disk only when its
+id is missing from the CPU-side cache or when the stored request has `load_inplace` set
+(`vllm/lora/worker_manager.py` l.295–303 at the pin); with `--max-cpu-loras 64` the cache never evicts.
+`--max-loras 4` holds four names in GPU-side slots at once, and that is enough. A run of three names or
+fewer never gives a slot back. In the reload cells a slot is taken back from the least recently used
+name (`model_manager.py` l.1377–1389), and `meow` and `woof` serve every trial; so from the third trial
+on, when trial *k* loads `pet-k`, the four slots hold `meow`, `woof` and `pet-(k−1)`, all used in trial
+*k* − 1, and `pet-(k−2)`, last used in trial *k* − 2. `pet-(k−2)` loses its slot and is never used
+again. An in-place reload removes the name, which frees its slot (`worker_manager.py` l.307), adds it
+again (l.315) and activates it (l.323), so it gives back the slot it takes. A name that regained a slot
+would be restored from the CPU-side cache, not from disk: `activate_adapter` takes its weights from
+`_registered_adapters` (`model_manager.py` l.371) and copies them into the slot (l.395–399), and losing a
+slot clears only the slot's index (l.411–416). The one exception is a
+name reloaded in place, which is read from its path at every step that serves it, slot or not; 0057
+states it where it matters. The rank limit is 8, the adapters' rank.
+
+**KV capacity.** The server prints its pool once at start, "CPU KV cache size: 37,440 tokens" under these
+arguments (Known before the run): 1,170 blocks of 32, of which the pool holds one back as the null block
+(`vllm/v1/core/block_pool.py` l.187 at the pin), so 1,169 are usable. A request takes new blocks from the
+front of the free queue (l.669–684); a finished request's full blocks go to the tail, its last blocks first
+(l.777–806; `vllm/v1/core/single_type_kv_cache_manager.py` l.592), and a hit takes its blocks back out of
+the queue (l.755–771). So a request's blocks survive while the requests after it allocate fewer blocks
+than stand ahead of them. One request holds at most 153 blocks: the longest prompt seen, 4,872 tokens, and
+the 8 tokens a check generates make 4,880 tokens, 152.5 blocks. Between a request that stores blocks (the
+source) and a later request predicted to read them (the hit), the requests in between may allocate at most
+1,169 − 153 − 153 = 863 blocks, the budget: one request's 153 for the source, and one more as a margin for
+blocks a request holds while in flight and for a pool figure read from a log line. The source is the
+latest earlier request under the hit's key whose common prefix with the hit covers the tokens it reads;
+every request in between counts, cold or not. At most, between a source and its hit: none in this run, in
+`H-M1VA32` and in `H-M6VS32`; one request, 153 blocks, in `H-M6VX32` and `H-M6VN32`; four, 612 blocks, in
+`H-M6VP32` (0057). `[kv]` of `config/vq06.toml` registers the three numbers (`cache_tokens = 37440`,
+`blocks_per_request = 153`, `budget_blocks = 863`), and the loader refuses a budget other than
+`cache_tokens`/*B* − 1 − 2·`blocks_per_request`. Each server start is to write its log to a new file; that is a
+step of the run, and no code checks it. The driver reads that log before any request (`vm6 run --serve-log`).
+It needs exactly one KV pool line in the engine's own form, the logger prefix `(EngineCore …) INFO` and the
+file `[kv_cache_utils.py:…]` before `CPU KV cache size: 37,440 tokens`, and it refuses a log whose name an
+earlier run's records carry. This guards against an echoed line or a reused log by accident, not against a
+forged log, and one accident stays open: a log from an earlier start that no record names, holding one line
+of the registered size, would pass. Every record carries the size it read and the log's name, and
+`summarize_vm6` refuses records with another size. For every predicted hit,
+`summarize_vm6` adds up the blocks the requests in between allocate, each ceil((*n* + max_tokens)/*B*) from
+its stored count: a trial over 863, or with a request over 153, is NOT MEASURABLE, with the numbers. The
+budget is a bound computed from the logged pool and the stored counts, with the order of eviction read from
+the source; it is not a measurement of the allocator, and the stand-in the driver is tested against does
+not evict.
+
+**Parameters**, as in `config/controls.toml`, registered since 0002 and unchanged: 5 repetitions; one
+generated token; temperature 0; a fresh 16-byte nonce ahead of the system text, another for each
+scramble; scramble words drawn with seed 0; length tolerance 16 tokens. The adapter-applied requests
+below generate 8 tokens and ask for the output log probabilities, the 5 best at each position, and the
+token ids (`[check]` of `config/vq06.toml`); no request asks for prompt log probabilities. Every chat
+body carries `tool_choice: "none"` (0022) and names its identity in `model`: `qwen3-0.6b` for the base
+model, or the adapter's name.
+
+**One rule for every counter.** For a request under block key *k* with *n* prompt tokens, at *B* = 32:
+*c* is the longest common token prefix with any earlier prompt of the run sent under the same key;
+cached = floor(min(*c*, *n* − 1)/*B*)·*B*; created = floor(*n*/*B*)·*B* − cached. The base model's key is
+`("base")`; an adapter's is `("lora", name, label)`, the label standing for the path the server mixes
+into every block hash since upstream `c055c1e075` (#59335, 2026-09-30). A change of identity gives *c* = 0
+by the key; a fresh nonce gives *c* = the template head. Under one key the rule is 0022's: a write reads
+0 and creates floor(*n*/*B*)·*B*; the same bytes again read floor((*n* − 1)/*B*)·*B*; a scramble reads 0.
+*n* is each request's own count under the server's tokenizer (`POST /tokenize` under the request's own
+`model`), so it varies with the nonce. The driver stores every request's token ids and its prediction
+before it sends; `summarize_vm6` recomputes the prediction from the stored ids and refuses a record that
+carries another value.
+
+**The output check.** Two outputs of 8 generated tokens are *equal* when the token ids are equal at
+every position and every output log probability agrees within 1e-6; they *differ* when an id differs at
+any position or, all ids coinciding, the largest absolute log-probability gap over the 8 positions is at
+least 1e-4; otherwise they are *neither*. The output is not sampled (temperature 0).
+
+**A trial** is 13 requests: a write, a read and a scramble under the base model, the same under `meow`,
+the same under `woof`, each identity with its own fresh nonces; then one fresh-nonce body sent cold under
+the base model, `meow`, `woof` and `meow-twin`, a third name loaded from Meow's path (the
+adapter-applied control, the step `applied` in the records). 65 requests in all, 45 of them under an
+adapter; the adapter-applied control is 20 of the 65, 5 of them under the base model. The run
+opens with the three loads, on a freshly started server that serves `qwen3-0.6b` and nothing else.
+
+**What decides.**
+
+| case | rule |
+|---|---|
+| A trial passes. | Every request's reported prompt size equals its stored count and its counters equal the rule's prediction; each scramble's *n* is within the tolerance of its write's; and under the output check the base model, `meow` and `woof` differ pairwise and `meow` equals `meow-twin`. |
+| PASS | Every trial passes. |
+| FAILED CONTROL | A trial does not pass, a *neither* included. The run stops at that trial, and no cell of 0057 runs. |
+| NOT MEASURABLE | The server does not report a counter, or an output of 8 positions with its log probabilities; or a trial is over the KV budget of 863 blocks, or holds a request over 153 (KV capacity). The run stops at that trial, and no cell of 0057 runs. |
+| Not a registered run | The server's log has no "KV cache size" line in the engine's form, or more than one, or gives another size than 37,440 tokens, or an earlier run's records name the log: the driver sends no request. |
+
+A run's outcome: any NOT MEASURABLE trial makes it NOT MEASURABLE; otherwise a trial that does not pass
+makes it FAILED CONTROL; otherwise PASS.
+
+**Order.** This run comes first. The cells of 0057 start once `summarize_vm6` reports this run PASS on
+disk; they do not wait for the entry that states it. If the run does not pass, a later entry closes
+0057's five hypotheses as not run, as 0053 closed a cell without another run.
+
+**Known before the run.**
+
+| fact | consequence |
+|---|---|
+| Three unrecorded sittings were held on 2026-12-09, each on one freshly started server stopped at its end. A base-only sitting under these arguments without `--disable-log-stats` sent a write, a read and a fresh-nonce body under the base model. An adapter sitting loaded `meow`, `woof` and a second name on Meow's path, sent two trials of the adapter-applied control (usage dropped unread), and made one in-place load with no request after it. A probe sitting loaded `meow` and `woof` and made four `/tokenize` calls, one body under each identity and a second nonce under the base model, each followed by a `/detokenize`; its log shows no chat request. | Nothing from them is evidence and no figure from them appears here beyond the rows below. |
+| The servers of the base-only and adapter sittings each printed "CPU KV cache size: 37,440 tokens" once at start, in the engine's form, the adapter sitting's under these arguments, `--disable-log-stats` included. | The pool is registered as that figure (KV capacity); a run whose log gives another is not a registered run. |
+| The template head shared across two nonces is 5 tokens, under *B*. | A fresh nonce gives cached = 0 exactly; the zeros are exact, not bounds. |
+| `/tokenize` under an adapter's name returns the base tokenizer's ids: the same ids under all three identities. | The driver tokenizes each request under its own `model` and stores those ids. |
+| *n* varies with the nonce (4,869 to 4,872 seen for this body). | Every prediction is computed from the request's own stored count. |
+| In the two adapter-applied trials the two names on one path gave outputs equal in all 8 ids and in every log probability to six decimals, and the smallest gap between adapters at the first token was 0.0019. | The thresholds 1e-6 and 1e-4 were set from these two trials, before this entry. |
+| The adapters act weakly on this prompt: the first generated token is `<think>` under every identity, and `meow` and `woof` shared their first six tokens in one trial. | The check rests on 8 tokens and their log probabilities, not on what the adapters were trained to say. |
+| The cap at *n* − 1 in the rule is read from the source (0022); no committed V record has a hit at a prompt length that is a multiple of its block size, so no run has yet told the cap from no cap. | Nothing here is arranged to land on a multiple of 32. The results entry states whether any read did. |
+
+**Status.** The `qwen06` controls are `[STRETCH]`: registered, not run.

@@ -21,7 +21,7 @@
 # Digests were hashed from the files at each revision, read 2026-12-09; the driver hashes every local
 # file and refuses on a mismatch.
 [vq06]
-registered_by = ""
+registered_by = "0056"
 served_model_name = "qwen3-0.6b"
 server_args = ["--served-model-name", "qwen3-0.6b", "--dtype", "bfloat16", "--max-model-len", "16384",
                "--enforce-eager", "--enable-prompt-tokens-details", "--block-size", "32",
