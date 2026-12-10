@@ -40,6 +40,11 @@ numerator nor a denominator. It is never written as a zero.
 | H-M6LA | On llama.cpp `b11235` in router mode with `--models-max 4`, the base request sent to child A, its messages to child B, then A again: B reuses nothing, and A again reuses *n* − 1 — a model switch ends the match for the request that switched and not for the one that switches back, while the child stays loaded. | entry 0040 | HELD |
 | H-M6LB | The same with `--models-max 1`: loading B unloads A, and A again reuses 0. | entry 0040 | HELD |
 | H-M6LR | On llama.cpp `b11235` with one slot and `--slot-save-path`, the base request resent after the process is stopped and started reuses 0; with the slot saved before the stop and restored after, *n* − 1. | entry 0040 | HELD |
+| H-M1VA32 | On vLLM `b6d8e8af` (CPU backend) started with `--block-size 32` and serving the `qwen06` family with adapters (0056), a request under the adapter `meow` that differs from an earlier one under `meow` at token *d* reads cached = floor(min(*d*, *n* − 1)/32)·32 and creates floor(*n*/32)·32 minus that. | entry 0057 | unresolved |
+| H-M6VX32 | On the same server, the same bytes sent under one identity, then another, then the first again (the base model and an adapter, or two adapters): under the second the request reads 0, and under the first again floor((*n* − 1)/32)·32 — a change of identity ends the match for the request that switched and not for the one that switches back. | entry 0057 | unresolved |
+| H-M6VN32 | On the same server, the same bytes under `meow`, then under a second name loaded from Meow's path, then `meow` again: the second name reads 0 though its weights are Meow's, and `meow` again reads floor((*n* − 1)/32)·32. | entry 0057 | unresolved |
+| H-M6VP32 | On the same server, a name reloaded in place from another adapter's path: the same bytes resent under it read 0, and an after-check on a fresh body finds its output equal to the other adapter's; reloaded in place from the first path again, the same bytes read floor((*n* − 1)/32)·32. | entry 0057 | unresolved |
+| H-M6VS32 | On the same server, a name reloaded in place from the same folder after the folder's files were replaced by another adapter's: the same bytes resent under it read floor((*n* − 1)/32)·32, its prefix blocks the ones computed under the old weights. | entry 0057 | unresolved |
 
 ## Entries
 
@@ -2908,3 +2913,124 @@ disk; they do not wait for the entry that states it. If the run does not pass, a
 | The cap at *n* − 1 in the rule is read from the source (0022); no committed V record has a hit at a prompt length that is a multiple of its block size, so no run has yet told the cap from no cap. | Nothing here is arranged to land on a multiple of 32. The results entry states whether any read did. |
 
 **Status.** The `qwen06` controls are `[STRETCH]`: registered, not run.
+
+### 0057 — 2026-12-09 — Adapters and the prefix cache registered on vLLM: H-M1VA32, H-M6VX32, H-M6VN32, H-M6VP32, H-M6VS32
+
+prior-entries-sha256: 44d878fcd7d8d838e0955415eb42295c74bac1b636017308d9bc389a0b9390a7
+
+**Registers** `config/vm6.toml`, now `registered_by = "0057"`, and five hypotheses, each with its own
+verdict cell. The family, its adapters, the server's arguments, the counter rule, the output check and
+the machine are 0056's; the request parameters are `config/controls.toml`'s. Pushed with 0056, after it,
+before any run: the controls' adapter-applied requests send one body under the base model, `meow` and
+`woof` in turn, which is how a switch trial below opens.
+
+**Ids and placement.** An adapter is an identity a request is served under, and every identity has its
+own block key (0056). So the four cells about identity — a switch, a second name, a reload from another
+path, a reload from the same folder — are M6, the model switch of 0001, with V for vLLM and a letter
+each: X switch, N name, P path, S same folder. The edit under an adapter is M1, edit position, with A for
+adapter. The block size is appended, as in 0025.
+
+| id | a trial | registered prediction |
+|---|---|---|
+| `H-M1VA32` | Under `meow`, 0025's base request, then the same with one word replaced by `zebra`; three of 0025's sites: 0.24 of the system text, the first word of tool 4's description, the first word of the user message. | The edited request: the rule with *c* the leading tokens the two prompts share, so floor(min(*d*, *n* − 1)/32)·32. |
+| `H-M6VX32` | The same bytes under *p*, then *q*, then *p*, for four ordered pairs: base then `meow`, `meow` then base, `meow` then `woof`, `woof` then `meow`. | Under *q*: 0. Under *p* again: floor((*n* − 1)/32)·32. |
+| `H-M6VN32` | The same bytes under `meow`, then `meow-twin` (a second name loaded from Meow's path), then `meow`. | Under `meow-twin`: 0, though its weights are Meow's. `meow` again: floor((*n* − 1)/32)·32. |
+| `H-M6VP32` | Below. | The counted request: 0. The return request: floor((*n* − 1)/32)·32. The crossed reading: (0, Woof). |
+| `H-M6VS32` | Below. | The counted request: floor((*n* − 1)/32)·32. |
+
+Every request of every trial carries the rule's prediction, and a trial matches only if all of them hold;
+the table names the requests each hypothesis is about. 5 repetitions: `H-M1VA32` 15 trials and 30
+requests, `H-M6VX32` 20 and 60, `H-M6VN32` 5 and 15, `H-M6VP32` 5 and 50, `H-M6VS32` 5 and 60; 215 in
+all. One run per hypothesis, each on a freshly started server that serves `qwen3-0.6b` and nothing else,
+so no name and no block carries over from another run.
+
+**`H-M6VP32`: an in-place reload from another path, and back.** Trial *k* uses its own name `pet-k`,
+loaded from Meow's path.
+
+1. A before-check: a fresh-nonce body under `pet-k`, `meow` and `woof`; `pet-k` must equal `meow` and
+   differ from `woof`.
+2. A write and a read of one fresh-nonce body *x* under `pet-k`.
+3. `pet-k` reloaded in place from Woof's path.
+4. The counted request: *x* again under `pet-k`. Prediction 0: its key is now (`pet-k`, Woof's path).
+5. An after-check: a fresh-nonce body under the three names.
+6. `pet-k` reloaded in place from Meow's path.
+7. The return request: *x* again. Prediction floor((*n* − 1)/32)·32: the key is back and nothing flushed
+   the blocks.
+
+The before-check comes first, so four requests stand between *x*'s read and its return, the counted
+request and the after-check: at most 612 blocks, within 0056's KV budget of 863.
+
+The crossed reading pairs the counted request's counter (0, or the full floor((*n* − 1)/32)·32) with the
+side the after-check finds (Woof when `pet-k` equals `woof` and differs from `meow`; Meow the other way
+round):
+
+| counter | `pet-k` matches | reading |
+|---|---|---|
+| 0 | Woof | as predicted: the key and the weights both changed |
+| full | Woof | the hashed request kept the old path |
+| 0 | Meow | the key changed and the files were not re-read |
+| full | Meow | the reload did nothing |
+
+Only the first row matches; the other three are named mismatches.
+
+**`H-M6VS32`: an in-place reload from the same folder after its files changed.** Trial *k* uses its own
+name `pet-k` and its own folder `work/pet-k`, which must not exist before the run.
+
+1. The folder is filled with Meow's two pinned files and every file in it is hashed; `pet-k` is loaded
+   from it.
+2. A before-check, as in `H-M6VP32`.
+3. A write and a read of one fresh-nonce body *x*.
+4. The folder's files are overwritten with Woof's and hashed again; `pet-k` is reloaded in place from the
+   same folder.
+5. The counted request: *x* again under `pet-k`, with one generated token and its log probabilities.
+   Prediction floor((*n* − 1)/32)·32: its key (`pet-k`, `work/pet-k`) is unchanged and nothing
+   invalidates it, so its prefix blocks are the ones computed under Meow's weights, and its uncached tail
+   is computed under Woof's.
+6. An after-check: `pet-k` must equal `woof` and differ from `meow`.
+7. *x* under `meow` (cold), *x* under `meow` again (a hit), and *x* under `woof` (cold), each with one
+   generated token and its log probabilities.
+
+What `pet-k` reads, and when: an in-place load stores a request under the name, with the same id,
+carrying `load_inplace`, and nothing at the pin clears that flag; every engine step that serves the name
+then reloads the adapter from its path (`vllm/lora/worker_manager.py` l.295–307). So after step 4 every
+request under `pet-k` computes with whatever the folder holds at that step. The driver writes the folder
+twice, before the load and just before the reload, and records each file's sha256 after each write; it
+does not touch the folder again in the trial.
+
+Each trial's `gap` row, named for its steps in the records (`gap-cold`, `gap-hit`), is descriptive and
+carries no verdict: at the first generated token, the absolute gap in log probability of the counted
+request's chosen token against `meow` cold and against `woof` cold, beside the gap of `meow`'s hit
+against `meow` cold for that row's own chosen token.
+
+This cell measures behaviour the pin documents. Since `c055c1e075` (#59335, 2026-09-30), the commit that
+put the adapter's path into the block hash, an in-place load from the same path logs a warning that blocks
+computed with the previous weights are not invalidated, and that changed weights should be loaded from a
+new path (`vllm/entrypoints/openai/models/serving.py` l.215–224 at the pin). The upstream report is
+#42125 (closed as stale); #48352 (a digest of the adapter's files in the key) and #70830 (a key the client
+supplies) are open fixes; those states were read on 2026-12-09. The cell records the counter and the
+`gap` row for that behaviour; it does not find a bug.
+
+**What decides.**
+
+| case | rule |
+|---|---|
+| A trial matches. | Every request's reported prompt size equals its stored count and its counters equal the rule's prediction, and the cell's own conditions hold: the crossed reading (0, Woof) in `H-M6VP32`. |
+| `HELD` | Every trial of the hypothesis's run matches. |
+| `NOT CONFIRMED` | At least one trial does not match, and none is NOT MEASURABLE. The results entry states every trial's prediction and observation, and in `H-M6VP32` every trial's crossed row. |
+| NOT MEASURABLE | The server does not report a counter, or a check's output of 8 positions with its log probabilities; a before-check fails; in `H-M6VP32` the after-check matches neither side; in `H-M6VS32` the after-check does not find Woof, or the folder's hashes are not the pinned files; a trial is over 0056's KV budget of 863 blocks, or holds a request over 153. One such trial makes the run NOT MEASURABLE, whatever the others show; the verdict stays `unresolved`. |
+| Not a registered run | The server's log fails 0056's check (one "KV cache size" line in the engine's form, giving 37,440 tokens, in a log that no earlier run's records name): the driver sends no request. |
+| The controls of 0056 do not pass. | No cell runs; a later entry closes these five hypotheses as not run. |
+
+A hypothesis's run goes through every trial: a prediction that is not met is a result.
+
+**Known before the run.**
+
+| fact | consequence |
+|---|---|
+| Read at the pin: an in-place load keeps the name's id and stores a request carrying `load_inplace`, which stays set; a new name takes the next value of a counter that only rises; an unload reaches the frontend only; both CPU model runners use `LRUCacheWorkerLoRAManager`. | `H-M6VS32` is drawn on these readings (above). Per-trial names and folders, and no unload (0056). |
+| The adapter sitting of 0056 made one in-place load from the same path, accepted with 200; the server logged the warning quoted above. No request followed it. | Nothing from it is evidence. |
+| The driver has run only against a stand-in written from the same readings. | A pass there shows that the two agree with the readings, not that the readings are right. |
+| Every request's *n* follows its nonce (0056). | A read whose *n* is a multiple of 32 would tell the cap at *n* − 1 from no cap; none is arranged, and the results entry states whether any read was one. |
+
+**Status.** `H-M1VA32`, `H-M6VX32`, `H-M6VN32`, `H-M6VP32` and `H-M6VS32` are `[STRETCH]`: registered,
+not run. They run after the controls of 0056 pass, in the order of the table.

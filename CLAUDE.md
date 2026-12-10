@@ -42,7 +42,9 @@ length and the reach of its two source readings corrected, three sentences recas
 (descriptive) corrects two sentences: in 0041, a conversation's first request carries the system
 text and the tools alone, and after the first conversation its reuse is one below its length; in
 0033, each cell of the table holds 5 trials, not 10. Entry 0056 registers the controls of a fifth
-family on vLLM, Qwen3-0.6B served with two public LoRA adapters (`config/vq06.toml`), not run.
+family on vLLM, Qwen3-0.6B served with two public LoRA adapters (`config/vq06.toml`), not run;
+entry 0057 registers five hypotheses on adapters and the prefix cache (`config/vm6.toml`): `H-M1VA32`,
+`H-M6VX32`, `H-M6VN32`, `H-M6VP32` and `H-M6VS32`, `[STRETCH]`, to run after those controls pass.
 
 ## Rules
 - The chassis is copied from lag-ladder, not shared. Never import `lag_ladder`, `linear_ceiling` or
@@ -103,7 +105,7 @@ family on vLLM, Qwen3-0.6B served with two public LoRA adapters (`config/vq06.to
 .venv/Scripts/python.exe -m prefix_mortality.summarize_vm23 --experiment vm3 --run RUN_ID
 .venv/Scripts/python.exe -m prefix_mortality.vm6 serve-args                       # vq06.toml's server args and env, as JSON
 .venv/Scripts/python.exe -m prefix_mortality.vm6 probe --url URL --adapter-dir DIR   # loads meow and woof, tokenizes; no chat, records nothing
-.venv/Scripts/python.exe -m prefix_mortality.vm6 run --url URL --cell controls --model-dir DIR --adapter-dir DIR --serve-log FILE [--work-dir DIR]   # or a vm6.toml id; controls registered by 0056, cells UNREGISTERED
+.venv/Scripts/python.exe -m prefix_mortality.vm6 run --url URL --cell controls --model-dir DIR --adapter-dir DIR --serve-log FILE [--work-dir DIR]   # or a vm6.toml id; registered by 0056 and 0057
 .venv/Scripts/python.exe -m prefix_mortality.summarize_vm6 --run RUN_ID
 .venv/Scripts/python.exe -m prefix_mortality.m8 probe --url URL --hypothesis H-M8LD --family qwen --task-ids 12,18 --turns 4
 .venv/Scripts/python.exe -m prefix_mortality.m8 run --url URL --hypothesis H-M8LD --family qwen --c 6 --model-path PATH
@@ -149,7 +151,7 @@ restart cell with `--slot-save-path`; records carry a process generation, never 
 arguments and environment, the two adapters' pins, the output check) and `config/vm6.toml` as well for
 the five adapter cells (`vm6` driver: one freshly started server per cell, adapters loaded and
 reloaded in place at run time, records name folders by label; `vq06.toml` registered by 0056,
-`vm6.toml` UNREGISTERED).
+`vm6.toml` by 0057).
 Every llama.cpp experiment's `run` also refuses a server that does not report the number of
 slots its hypothesis requires; `m7 run` and `m4 run` refuse one that reports no slot context, and send
 no trial whose anchor does not fit it. `m4` sends nothing inside a gap but one `GET /props` at its

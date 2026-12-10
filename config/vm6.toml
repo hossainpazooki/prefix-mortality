@@ -20,7 +20,7 @@ edit_user_message = true
 pairs = [["base", "meow"], ["meow", "base"], ["meow", "woof"], ["woof", "meow"]]
 corpus_dir = "corpus/live/vm6"
 results_dir = "results/vm6"
-registered_by = ""
+registered_by = "0057"
 
 [vm6.hypotheses.H-M1VA32]
 block_size = 32

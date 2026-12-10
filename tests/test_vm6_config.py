@@ -114,9 +114,9 @@ def test_the_committed_family_file_loads_registered_by_0056_with_every_pin():
     assert f.corpus_dir == REPO_ROOT / "corpus" / "live" / "vq06"
 
 
-def test_the_committed_experiment_file_loads_unregistered_with_five_kinds_at_block_32():
+def test_the_committed_experiment_file_loads_registered_by_0057_with_five_kinds_at_block_32():
     c = load_vm6_config(REPO_ROOT / "config" / "vm6.toml", REPO_ROOT)
-    assert c.registered_by == "" and c.repetitions == 5 and c.replacement == "zebra"
+    assert c.registered_by == "0057" and c.repetitions == 5 and c.replacement == "zebra"
     assert [(h.id, h.kind, h.block_size) for h in c.hypotheses] == [
         ("H-M1VA32", "edit", 32), ("H-M6VX32", "switch", 32), ("H-M6VN32", "twin", 32),
         ("H-M6VP32", "path", 32), ("H-M6VS32", "stale", 32)]

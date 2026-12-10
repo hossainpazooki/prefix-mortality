@@ -42,6 +42,8 @@ REQUIRED_IDS: tuple[str, ...] = (      # grows with each registering entry (the 
     "H-M8L1", "H-M8LD",                # entry 0038
     "H-M5L1", "H-M5LD", "H-M5LC",      # entry 0039
     "H-M6LA", "H-M6LB", "H-M6LR",      # entry 0040
+    "H-M1VA32", "H-M6VX32", "H-M6VN32",
+    "H-M6VP32", "H-M6VS32",            # entry 0057
 )
 VERDICTS = ("unresolved", "HELD", "NOT CONFIRMED", "WITHDRAWN", "SUPERSEDED", "SHELVED", "UNESTIMABLE")
 CHAIN_REQUIRED_FROM = 2
