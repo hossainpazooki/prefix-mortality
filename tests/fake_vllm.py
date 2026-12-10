@@ -20,31 +20,119 @@ It follows what was read at the pinned commit (config/vllm.toml):
     unless the server runs a tool-call parser; `tool_choice: "none"` is accepted (observed on the
     server at the pin, 2026-10-09). /tokenize takes no tool_choice and renders the tools either way.
 
+Adapters, as read at the pin (vllm/entrypoints/openai/models/serving.py 167-275, the worker's
+adapter manager, vllm/v1/core/kv_cache_utils.py 584):
+  * `POST /v1/load_lora_adapter` answers plain text; a loaded name is refused (400) unless
+    `load_inplace` is set; a path with no adapter is refused (404 here);
+  * an adapter's request hashes its blocks under the key ("lora", name, path), so another name or
+    another path is another key, and the base model's blocks carry no adapter key;
+  * an adapter's weights are read from its adapter_* files at load; an in-place load re-reads them, and the
+    in-place flag stays set on the stored request, so every later request under the name re-reads
+    the files (as read at the pin);
+  * generated ids come from a fixed candidate set per position, with log probabilities drawn from the
+    weights and the prompt, so two weights can choose one id with different log probabilities, as
+    `<think>` is chosen at the first position under every identity on the real server.
+
 Modes beyond "faithful" break a rule on purpose so a driver can be shown going red: "no_details"
 omits prompt_tokens_details; "no_cache" serves with the prefix cache off (hit 0, nothing stored);
-"sticky" reports a full-looking hit for every request. This file is written from the same reading as
-the drivers it tests: a pass shows they agree with the reading, not that the reading is right.
+"sticky" reports a full-looking hit for every request. LoRA modes break one adapter rule each:
+"flush_on_load" drops every stored block at an in-place load; "name_key" keys an adapter by name
+only; "no_reread" keeps the old weights through an in-place load; "base_weights" computes every
+adapter with the base model's weights; "no_lora_key" keys no adapter at all. This file is written
+from the same reading as the drivers it tests: a pass shows they agree with the reading, not that
+the reading is right.
 """
+import hashlib
 import json
 import re
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 MODES = ("faithful", "no_details", "no_cache", "sticky")
+LORA_MODES = ("faithful", "flush_on_load", "name_key", "no_reread", "base_weights", "no_lora_key")
 _SPECIAL = re.compile(r"(<\|im_start\|>|<\|im_end\|>)")
 _PIECE = re.compile(r"\s+|\w+|[^\w\s]")
 GEN_TOKENS = 1                              # the controls generate one token
+CANDIDATES = 5                              # candidate ids per generated position
 
 
 class Engine:
     def __init__(self, mode: str = "faithful", version: str = "0.31.1rc1.dev8+gb6d8e8afd",
-                 served: str = "qwen3-1.7b", block_size: int = 16):
+                 served: str = "qwen3-1.7b", block_size: int = 16, lora_mode: str = "faithful"):
         assert mode in MODES, mode
+        assert lora_mode in LORA_MODES, lora_mode
         self.mode, self.version, self.served, self.block_size = mode, version, served, block_size
+        self.lora_mode = lora_mode
         self.ids: dict[str, int] = {}
-        self.blocks: set[tuple] = set()      # a stored full block: (index, token ids of blocks 0..index)
+        self.blocks: set[tuple] = set()      # a stored full block: (key, index, token ids of blocks 0..index)
+        self.adapters: dict[str, dict] = {}  # name -> {"path", "weights", "inplace"}
         self.requests = 0
+
+    @staticmethod
+    def _read_weights(path: str) -> str | None:
+        """The adapter's files the server reads (adapter_config.json, adapter_model.*); any other file in
+        the folder, such as a README, does not change the weights."""
+        d = Path(path)
+        files = sorted(f for f in d.iterdir() if f.name.startswith("adapter_")) if d.is_dir() else []
+        if not files:
+            return None
+        h = hashlib.sha256()
+        for f in files:
+            h.update(f.name.encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
+        return h.hexdigest()
+
+    def load_adapter(self, body: dict) -> tuple[int, str]:
+        name, path, inplace = body.get("lora_name"), body.get("lora_path"), bool(body.get("load_inplace"))
+        if not name or not path:
+            return 400, "Both 'lora_name' and 'lora_path' must be provided."
+        if name in self.adapters and not inplace:
+            return 400, (f"The lora adapter '{name}' has already been loaded. If you want to load the adapter "
+                         "in place, set 'load_inplace' to True.")
+        weights = self._read_weights(path)
+        if weights is None:
+            return 404, f"Loading lora {name} failed: No adapter found for {path}"
+        if inplace and self.lora_mode == "flush_on_load":
+            self.blocks.clear()
+        if inplace and self.lora_mode == "no_reread" and name in self.adapters:
+            weights = self.adapters[name]["weights"]
+        self.adapters[name] = {"path": path, "weights": weights, "inplace": inplace}
+        return 200, f"Success: LoRA adapter '{name}' added successfully."
+
+    def model_ids(self) -> list[str]:
+        return [self.served] + list(self.adapters)
+
+    def identity(self, model) -> tuple | None:
+        """(block key, weights) of a request's model name; None for a name the server does not serve."""
+        if model == self.served:
+            return None, "base"
+        a = self.adapters.get(model)
+        if a is None:
+            return None
+        if self.lora_mode == "no_lora_key":
+            key = None
+        elif self.lora_mode == "name_key":
+            key = ("lora", model)
+        else:
+            key = ("lora", model, a["path"])
+        weights = a["weights"]
+        if a["inplace"] and self.lora_mode != "no_reread":
+            weights = self._read_weights(a["path"]) or weights       # the flag stays set: re-read per request
+        return key, "base" if self.lora_mode == "base_weights" else weights
+
+    def generate(self, weights: str, ids: list[int], positions: int) -> list[tuple[int, float, list]]:
+        """Per position: the chosen id, its log probability, and the candidates best first."""
+        prompt = hashlib.sha256(json.dumps(ids).encode("ascii")).hexdigest()
+        out = []
+        for pos in range(positions):
+            cands = []
+            for j in range(CANDIDATES):
+                h = hashlib.sha256(f"{weights}|{prompt}|{pos}|{j}".encode("ascii")).hexdigest()
+                cands.append((10 ** 6 + 10 * pos + j, -int(h[:8], 16) / 0xFFFFFFFF * 8.0))
+            cands.sort(key=lambda c: -c[1])
+            out.append((cands[0][0], cands[0][1], cands))
+        return out
 
     def render(self, messages: list, tools: list | None, template_kwargs: dict | None = None) -> str:
         out = ""
@@ -76,11 +164,11 @@ class Engine:
                 toks.append({"id": self.ids.setdefault(p, len(self.ids) + 1), "piece": piece})
         return toks
 
-    def _chain(self, ids: list[int], k: int) -> tuple:
+    def _chain(self, ids: list[int], k: int, key=None) -> tuple:
         b = self.block_size
-        return (k, tuple(ids[: k * b]))
+        return (key, k, tuple(ids[: k * b]))
 
-    def _hit(self, ids: list[int]) -> int:
+    def _hit(self, ids: list[int], key=None) -> int:
         if self.mode == "no_cache":
             return 0
         n, b = len(ids), self.block_size
@@ -88,25 +176,36 @@ class Engine:
         if self.mode == "sticky":
             return k_cap * b
         k = 0
-        while k + 1 <= k_cap and self._chain(ids, k + 1) in self.blocks:
+        while k + 1 <= k_cap and self._chain(ids, k + 1, key) in self.blocks:
             k += 1
         return k * b
 
     def chat(self, body: dict) -> dict:
+        key, weights = self.identity(body.get("model"))
         ids = [t["id"] for t in self.tokenize(self.render(body["messages"], body.get("tools"),
                                                           body.get("chat_template_kwargs")))]
         n = len(ids)
-        cached = self._hit(ids)
+        cached = self._hit(ids, key)
         self.requests += 1
-        gen = [-self.requests] * GEN_TOKENS                       # generated ids never collide with prompt ids
-        seq = ids + gen
+        positions = body.get("max_tokens", GEN_TOKENS)
+        gen = self.generate(weights, ids, positions)               # ids >= 10**6 never collide with prompt ids
+        seq = ids + [g[0] for g in gen]
         if self.mode != "no_cache":
             for k in range(1, len(seq) // self.block_size + 1):
-                self.blocks.add(self._chain(seq, k))
+                self.blocks.add(self._chain(seq, k, key))
         # reported at first emission: only the prompt's full blocks carry a hash by then
         created = max(0, (n // self.block_size) * self.block_size - cached)
-        out = {"choices": [{"message": {"role": "assistant", "content": "ok"}}],
-               "usage": {"prompt_tokens": n, "completion_tokens": GEN_TOKENS, "total_tokens": n + GEN_TOKENS,
+        choice = {"message": {"role": "assistant", "content": "ok"}}
+        if body.get("logprobs"):
+            as_id = body.get("return_tokens_as_token_ids")
+            tok = (lambda i: f"token_id:{i}") if as_id else (lambda i: f"tok{i}")
+            top = body.get("top_logprobs") or 0
+            choice["logprobs"] = {"content": [{"token": tok(i), "logprob": lp,
+                                               "top_logprobs": [{"token": tok(ci), "logprob": cl}
+                                                                for ci, cl in cands[:top]]}
+                                              for i, lp, cands in gen]}
+        out = {"choices": [choice],
+               "usage": {"prompt_tokens": n, "completion_tokens": positions, "total_tokens": n + positions,
                          "prompt_tokens_details": {"cached_tokens": cached, "created_cache_tokens": created}}}
         if self.mode == "no_details":
             del out["usage"]["prompt_tokens_details"]
@@ -118,10 +217,11 @@ def _handler(engine: Engine):
         def log_message(self, *args):
             pass
 
-        def _reply(self, payload: dict, status: int = 200):
-            data = json.dumps(payload).encode("utf-8")
+        def _reply(self, payload, status: int = 200):
+            text = isinstance(payload, str)
+            data = payload.encode("utf-8") if text else json.dumps(payload).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/plain" if text else "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -130,12 +230,20 @@ def _handler(engine: Engine):
             if self.path == "/version":
                 self._reply({"version": engine.version})
             elif self.path == "/v1/models":
-                self._reply({"object": "list", "data": [{"id": engine.served, "object": "model"}]})
+                self._reply({"object": "list", "data": [{"id": m, "object": "model"} for m in engine.model_ids()]})
             else:
                 self._reply({"status": "ok"})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
+            if self.path == "/v1/load_lora_adapter":
+                status, text = engine.load_adapter(body)
+                self._reply(text if status == 200 else {"error": {"message": text, "code": status}}, status=status)
+                return
+            if "model" in body and self.path != "/detokenize" and engine.identity(body["model"]) is None:
+                self._reply({"error": {"message": f"The model `{body['model']}` does not exist.",
+                                       "type": "NotFoundError", "code": 404}}, status=404)
+                return
             if self.path == "/tokenize":
                 if "prompt" in body:
                     toks = engine.tokenize(body["prompt"])

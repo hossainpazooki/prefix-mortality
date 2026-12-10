@@ -1,4 +1,5 @@
-"""Client for a vLLM OpenAI-compatible server: the five calls the V controls need, and nothing else.
+"""Client for a vLLM OpenAI-compatible server: the five calls the V controls need, and the adapter
+load the adapter cells (vm6) need. Nothing else.
 
 Read at the pinned commit (config/vllm.toml), not assumed:
   * there is no apply-template endpoint; `POST /tokenize` accepts the chat shape itself (messages,
@@ -10,7 +11,14 @@ Read at the pinned commit (config/vllm.toml), not assumed:
     them does NOT rebuild the rendered text, unlike llama.cpp's pieces. Nothing here joins them.
   * reuse is reported only with --enable-prompt-tokens-details, as
     `usage.prompt_tokens_details.cached_tokens` beside `created_cache_tokens`
-    (`vllm/entrypoints/openai/chat_completion/serving.py` 90-109).
+    (`vllm/entrypoints/openai/chat_completion/serving.py` 90-109);
+  * `POST /v1/load_lora_adapter` (with VLLM_ALLOW_RUNTIME_LORA_UPDATING) answers plain text, not
+    JSON; a name already loaded is refused unless `load_inplace` is set, which reloads it under the
+    same name and id from the path given (`vllm/entrypoints/openai/models/serving.py` 167-229). The
+    block key of an adapter's request carries its name and path (`vllm/v1/core/kv_cache_utils.py`
+    584). No unload call is made by any driver: the pin lacks the fix of upstream #64570;
+  * with `logprobs`, `top_logprobs` and `return_tokens_as_token_ids`, each generated position
+    arrives as `token_id:N` with its output log probability and the top list.
 
 A field a response does not carry is returned as None. None is never turned into a number here.
 """
@@ -85,6 +93,24 @@ class Client:
         """Send exactly these bytes; the caller hashes the same bytes."""
         return self._call("/v1/chat/completions", body)
 
+    def load_adapter(self, name: str, path: str, inplace: bool = False) -> str:
+        """Load an adapter under `name` from `path`, or with `inplace` reload a loaded name from it.
+        Returns the server's text; a refusal raises EngineError."""
+        body: dict = {"lora_name": name, "lora_path": path}
+        if inplace:
+            body["load_inplace"] = True
+        req = urllib.request.Request(self.base_url + "/v1/load_lora_adapter", method="POST",
+                                     data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return r.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            raise EngineError(f"/v1/load_lora_adapter returned HTTP {e.code}: "
+                              f"{e.read().decode('utf-8', 'replace')[:300]}") from e
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise EngineError(f"/v1/load_lora_adapter failed: {e}") from e
+
 
 def _int_or_none(v) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) else None
@@ -97,3 +123,37 @@ def observed(response: dict) -> dict:
     return {"usage_prompt_tokens": _int_or_none(usage.get("prompt_tokens")),
             "usage_cached_tokens": _int_or_none(details.get("cached_tokens")),
             "usage_created_cache_tokens": _int_or_none(details.get("created_cache_tokens"))}
+
+
+def _token_id(token) -> int:
+    if not (isinstance(token, str) and token.startswith("token_id:") and token[9:].lstrip("-").isdigit()):
+        raise EngineError(f"a generated token arrived as {token!r}, not token_id:N; the request must set "
+                          "return_tokens_as_token_ids")
+    return int(token[9:])
+
+
+def _logprob(v) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise EngineError(f"a generated position carries no numeric log probability: {v!r}")
+    return float(v)
+
+
+def generated(response: dict) -> list[dict] | None:
+    """The generated positions of a response that asked for output log probabilities: per position
+    the chosen id, its log probability and the top list, best first as the server sends it. None when
+    the response carries no log probabilities; never an empty stand-in for them."""
+    choices = response.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    logprobs = choice.get("logprobs")
+    content = logprobs.get("content") if isinstance(logprobs, dict) else None
+    if not isinstance(content, list):
+        return None
+    out = []
+    for p in content:
+        if not isinstance(p, dict):
+            raise EngineError(f"a generated position is not an object: {p!r}")
+        top = p.get("top_logprobs") if isinstance(p.get("top_logprobs"), list) else []
+        out.append({"id": _token_id(p.get("token")), "logprob": _logprob(p.get("logprob")),
+                    "top": [{"id": _token_id(t.get("token")), "logprob": _logprob(t.get("logprob"))}
+                            for t in top if isinstance(t, dict)]})
+    return out
