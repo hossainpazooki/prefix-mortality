@@ -1,0 +1,38 @@
+# Adapters and the prefix cache (M6 on vLLM, a model switch by adapter identity), family qwen06 of
+# config/vq06.toml. Request parameters are config/controls.toml's; engine and the registered block
+# sizes are config/vllm.toml's; the server's arguments are config/vq06.toml's.
+#
+# Registered by the ledger entry named in `registered_by`; the driver refuses to run while it is
+# empty. Every request's counters follow one rule (summarize_vm6): for a request under key k with n
+# prompt tokens,
+#   cached  = floor(min(c, n - 1) / B) * B       c = longest common token prefix with any earlier
+#   created = floor(n / B) * B - cached              prompt of the run under the same key
+# where the key is the base model's, or an adapter's (name, path). A hypothesis's kind is read from
+# its id: H-M1VA (an edit under an adapter), H-M6VX (the same bytes under two identities in turn),
+# H-M6VN (a second name loaded from one path), H-M6VP (an in-place reload from another path, and
+# back), H-M6VS (an in-place reload from the same folder after its files changed).
+[vm6]
+repetitions = 5                       # trials per site, pair or cell
+replacement = "zebra"                 # occurs nowhere in the base prefix
+system_fractions = [0.24]             # three of vm1.toml's sites, spanning the prompt
+tool_indexes = [4]
+edit_user_message = true
+pairs = [["base", "meow"], ["meow", "base"], ["meow", "woof"], ["woof", "meow"]]
+corpus_dir = "corpus/live/vm6"
+results_dir = "results/vm6"
+registered_by = ""
+
+[vm6.hypotheses.H-M1VA32]
+block_size = 32
+
+[vm6.hypotheses.H-M6VX32]
+block_size = 32
+
+[vm6.hypotheses.H-M6VN32]
+block_size = 32
+
+[vm6.hypotheses.H-M6VP32]
+block_size = 32
+
+[vm6.hypotheses.H-M6VS32]
+block_size = 32

@@ -845,6 +845,254 @@ def load_vfamily_config(path: Path) -> VFamilyConfig:
                          registered_by=_registered_by(c["registered_by"], name), config_path=path)
 
 
+# --- adapters on vLLM (config/vq06.toml, config/vm6.toml) -----------------------------------------
+
+
+@dataclass(frozen=True)
+class VAdapter:
+    """One adapter, pinned by repository, revision and the sha256 of each file; `folder` is its
+    directory's name under the run's adapter folder. Records name the folder, never a full path."""
+    name: str
+    hf_repo: str
+    revision: str
+    folder: str
+    files: tuple[VllmModelFile, ...]
+
+
+@dataclass(frozen=True)
+class VCheck:
+    """The output check of the adapter cells: `positions` greedy tokens with their output log
+    probabilities (and the `top_logprobs` best at each). Two outputs are equal when the ids are equal
+    and every log probability agrees within `equal_within`; they differ when an id differs or, the
+    ids coinciding, the largest gap is at least `differ_at_least`; in between is neither."""
+    positions: int
+    top_logprobs: int
+    equal_within: float
+    differ_at_least: float
+
+
+@dataclass(frozen=True)
+class VKv:
+    """The KV pool of the adapter cells: `cache_tokens` as the server prints it at start ("KV cache
+    size: N tokens"); `blocks_per_request`, the most blocks one request holds; and `budget_blocks`, the
+    most the requests between a request that stores blocks and a later request predicted to read them
+    may allocate: the usable blocks (cache_tokens / block size, less the null block the pool keeps),
+    less the first request's own blocks, less a margin of one more request."""
+    cache_tokens: int
+    blocks_per_request: int
+    budget_blocks: int
+
+
+@dataclass(frozen=True)
+class VAdapterFamilyConfig:
+    """A model family served WITH adapters by the vLLM of config/vllm.toml (engine, dtype, context,
+    KV space and block sizes stay that file's). Unlike VFamilyConfig it carries the server's own
+    arguments and environment: the adapter capacity, the block size and the flags are registered
+    here, and a run under other arguments is not a registered run. The capacity and block values are
+    read out of `server_args`, so the arguments are their one source."""
+    model: VllmModel
+    served_model_name: str
+    server_args: tuple[str, ...]
+    server_env: dict
+    block_size: int
+    max_loras: int
+    max_cpu_loras: int
+    max_lora_rank: int
+    adapters: tuple[VAdapter, ...]
+    check: VCheck
+    kv: VKv
+    corpus_dir: Path
+    results_dir: Path
+    registered_by: str
+    config_path: Path
+
+    def adapter(self, name: str) -> VAdapter:
+        return _find(self.adapters, name, "adapter", self.config_path.name, attr="name")
+
+
+_VQ06_KEYS = ("registered_by", "served_model_name", "server_args", "server_env", "corpus_dir", "results_dir",
+              "check", "kv", "model", "adapters")
+_VCHECK_KEYS = ("positions", "top_logprobs", "equal_within", "differ_at_least")
+_VKV_KEYS = ("cache_tokens", "blocks_per_request", "budget_blocks")
+_VADAPTER_KEYS = ("hf_repo", "revision", "folder", "files")
+_ADAPTER_NAMES = ("meow", "woof")
+_SERVER_FLAGS = ("--enable-lora", "--enable-prompt-tokens-details")
+_SERVER_VALUES = ("--served-model-name", "--block-size", "--host", "--max-loras", "--max-cpu-loras", "--max-lora-rank")
+
+
+def _server_args(raw, name: str) -> tuple[tuple[str, ...], dict[str, str]]:
+    if not isinstance(raw, list) or not raw or not all(isinstance(a, str) and a for a in raw):
+        raise ValueError(f"{name} server_args must be a list of non-empty strings")
+    for flag in _SERVER_FLAGS:
+        if flag not in raw:
+            raise ValueError(f"{name} server_args lacks {flag}: a run without it reads nothing the cells predict")
+    values = {}
+    for flag in _SERVER_VALUES:
+        if raw.count(flag) != 1 or raw.index(flag) + 1 >= len(raw) or raw[raw.index(flag) + 1].startswith("--"):
+            raise ValueError(f"{name} server_args must give {flag} exactly once, with a value")
+        values[flag] = raw[raw.index(flag) + 1]
+    return tuple(raw), values
+
+
+def _flag_int(values: dict, flag: str, name: str) -> int:
+    v = values[flag]
+    if not v.isdigit() or int(v) < 1:
+        raise ValueError(f"{name} server_args {flag} must be a positive integer, got {v!r}")
+    return int(v)
+
+
+def load_vq06_config(path: Path, repo_root: Path) -> VAdapterFamilyConfig:
+    path = Path(path)
+    table = path.stem
+    name = f"{path.name} [{table}]"
+    c = _read(path)[table]
+    _require(c, _VQ06_KEYS, name)
+    served = _text(c, "served_model_name", name)
+    args, values = _server_args(c["server_args"], name)
+    if values["--served-model-name"] != served:
+        raise ValueError(f"{name} server_args --served-model-name {values['--served-model-name']!r} is not "
+                         f"served_model_name {served!r}")
+    if values["--host"] != "127.0.0.1":
+        raise ValueError(f"{name} server_args --host must be the loopback address 127.0.0.1")
+    env = c["server_env"]
+    if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+        raise ValueError(f"{name} server_env must map names to strings")
+    if env.get("VLLM_ALLOW_RUNTIME_LORA_UPDATING") != "True":
+        raise ValueError(f"{name} server_env must set VLLM_ALLOW_RUNTIME_LORA_UPDATING = \"True\": adapters are "
+                         "loaded at run time")
+    chk = c["check"]
+    _require(chk, _VCHECK_KEYS, f"{name}.check")
+    check = VCheck(positions=_int(chk, "positions", f"{name}.check", minimum=1),
+                   top_logprobs=_int(chk, "top_logprobs", f"{name}.check", minimum=1),
+                   equal_within=_number(chk, "equal_within", f"{name}.check"),
+                   differ_at_least=_number(chk, "differ_at_least", f"{name}.check"))
+    if not check.equal_within < check.differ_at_least:
+        raise ValueError(f"{name}.check equal_within must be below differ_at_least, or one output could be "
+                         "both equal and different")
+    block = _flag_int(values, "--block-size", name)
+    kvt = c["kv"]
+    _require(kvt, _VKV_KEYS, f"{name}.kv")
+    kv = VKv(cache_tokens=_int(kvt, "cache_tokens", f"{name}.kv", minimum=1),
+             blocks_per_request=_int(kvt, "blocks_per_request", f"{name}.kv", minimum=1),
+             budget_blocks=_int(kvt, "budget_blocks", f"{name}.kv", minimum=1))
+    if kv.cache_tokens % block:
+        raise ValueError(f"{name}.kv cache_tokens {kv.cache_tokens} is not a multiple of the block size {block}")
+    usable = kv.cache_tokens // block - 1
+    if kv.budget_blocks != usable - 2 * kv.blocks_per_request:
+        raise ValueError(f"{name}.kv budget_blocks must be the usable blocks less the first request's ceiling and a "
+                         f"margin of one more: {kv.cache_tokens} / {block} - 1 - 2 x {kv.blocks_per_request} = "
+                         f"{usable - 2 * kv.blocks_per_request}, not {kv.budget_blocks}")
+    raw = c["adapters"]
+    if not isinstance(raw, dict) or tuple(sorted(raw)) != _ADAPTER_NAMES:
+        raise ValueError(f"{name} adapters must be exactly meow and woof (the cells name them), got "
+                         f"{sorted(raw) if isinstance(raw, dict) else raw!r}")
+    adapters = []
+    for aname in _ADAPTER_NAMES:
+        a, aref = raw[aname], f"{name}.adapters.{aname}"
+        _require(a, _VADAPTER_KEYS, aref)
+        files = []
+        for f in a["files"]:
+            _require(f, _VLLM_FILE_KEYS, f"{aref}.files")
+            files.append(VllmModelFile(name=_text(f, "name", aref), sha256=_digest(f, "sha256", aref, _SHA256)))
+        if not files:
+            raise ValueError(f"{aref} pins no file")
+        adapters.append(VAdapter(name=aname, hf_repo=_text(a, "hf_repo", aref), revision=_text(a, "revision", aref),
+                                 folder=_text(a, "folder", aref), files=tuple(files)))
+    root = Path(repo_root)
+    return VAdapterFamilyConfig(
+        model=_vllm_model(c["model"], f"{path.name} [{table}.model]"), served_model_name=served,
+        server_args=args, server_env=dict(env), block_size=block,
+        max_loras=_flag_int(values, "--max-loras", name), max_cpu_loras=_flag_int(values, "--max-cpu-loras", name),
+        max_lora_rank=_flag_int(values, "--max-lora-rank", name), adapters=tuple(adapters), check=check, kv=kv,
+        corpus_dir=root / c["corpus_dir"], results_dir=root / c["results_dir"],
+        registered_by=_registered_by(c["registered_by"], name), config_path=path)
+
+
+_VM6_ID = re.compile(r"H-M(1VA|6VX|6VN|6VP|6VS)[0-9]+")
+_VM6_KINDS = {"1VA": "edit", "6VX": "switch", "6VN": "twin", "6VP": "path", "6VS": "stale"}
+_VM6_KEYS = ("repetitions", "replacement", "system_fractions", "tool_indexes", "edit_user_message", "pairs",
+             "corpus_dir", "results_dir", "registered_by", "hypotheses")
+_VM6_IDENTITIES = ("base", "meow", "woof")
+
+
+@dataclass(frozen=True)
+class Vm6Hypothesis:
+    id: str
+    kind: str
+    block_size: int
+
+
+@dataclass(frozen=True)
+class Vm6Config:
+    """The adapter cells. A hypothesis's kind is read from its id: H-M1VA (an edit under an adapter),
+    H-M6VX (the same bytes under two identities in turn, over `pairs`), H-M6VN (a second name on one
+    path), H-M6VP (an in-place reload from another path), H-M6VS (an in-place reload from the same
+    folder after its files changed). The sites are vm1's (edits.site_names reads these fields)."""
+    repetitions: int
+    replacement: str
+    system_fractions: tuple[float, ...]
+    tool_indexes: tuple[int, ...]
+    edit_user_message: bool
+    pairs: tuple[tuple[str, str], ...]
+    corpus_dir: Path
+    results_dir: Path
+    hypotheses: tuple[Vm6Hypothesis, ...]
+    registered_by: str
+    config_path: Path
+
+    def hypothesis(self, hid: str) -> Vm6Hypothesis:
+        for h in self.hypotheses:
+            if h.id == hid:
+                return h
+        raise ValueError(f"{self.config_path.name} registers no hypothesis {hid!r}; "
+                         f"known: {[h.id for h in self.hypotheses]}")
+
+
+def load_vm6_config(path: Path, repo_root: Path) -> Vm6Config:
+    path = Path(path)
+    table = path.stem
+    name = f"{path.name} [{table}]"
+    c = _read(path)[table]
+    _require(c, _VM6_KEYS, name)
+    if not isinstance(c["edit_user_message"], bool):
+        raise ValueError(f"{name} edit_user_message must be true or false")
+    replacement = _text(c, "replacement", name)
+    if not replacement.isalpha():
+        raise ValueError(f"{name} replacement must be one word of letters, got {replacement!r}")
+    fractions = _ascending(c, "system_fractions", name, float, 0.0, 1.0)
+    indexes = _ascending(c, "tool_indexes", name, int, 0, 10_000)
+    if not (fractions or indexes or c["edit_user_message"]):
+        raise ValueError(f"{name} names no site")
+    pairs = []
+    for p in c["pairs"]:
+        if not (isinstance(p, list) and len(p) == 2 and all(x in _VM6_IDENTITIES for x in p)):
+            raise ValueError(f"{name} a pair names two of base, meow or woof, got {p!r}")
+        if p[0] == p[1]:
+            raise ValueError(f"{name} a pair names two identities, got {p!r}")
+        pairs.append((p[0], p[1]))
+    if not pairs:
+        raise ValueError(f"{name} names no pair")
+    hypotheses = []
+    for hid, h in c["hypotheses"].items():
+        hname = f"{name}.hypotheses.{hid}"
+        m = _VM6_ID.fullmatch(hid)
+        if not m:
+            raise ValueError(f"{hname}: the id names no kind; an id is H-M1VA, H-M6VX, H-M6VN, H-M6VP or H-M6VS "
+                             "and the block size")
+        _require(h, ("block_size",), hname)
+        hypotheses.append(Vm6Hypothesis(id=hid, kind=_VM6_KINDS[m.group(1)],
+                                        block_size=_int(h, "block_size", hname, minimum=1)))
+    kinds = [h.kind for h in hypotheses]
+    if not hypotheses or len(set(kinds)) != len(kinds):
+        raise ValueError(f"{name} registers one hypothesis per kind, got {[h.id for h in hypotheses]}")
+    root = Path(repo_root)
+    return Vm6Config(
+        repetitions=_int(c, "repetitions", name, minimum=1), replacement=replacement, system_fractions=fractions,
+        tool_indexes=indexes, edit_user_message=c["edit_user_message"], pairs=tuple(pairs),
+        corpus_dir=root / c["corpus_dir"], results_dir=root / c["results_dir"], hypotheses=tuple(hypotheses),
+        registered_by=_registered_by(c["registered_by"], name), config_path=path)
+
+
 # --- edit position on vLLM (M1V) ------------------------------------------------------------------
 
 _VM1_ID = re.compile(r"H-M1V[A-Za-z0-9]+")
