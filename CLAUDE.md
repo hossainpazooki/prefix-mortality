@@ -100,6 +100,10 @@ text and the tools alone, and after the first conversation its reuse is one belo
 .venv/Scripts/python.exe -m prefix_mortality.vm23 probe --experiment vm3 --url URL --hypothesis H-M3V32 --arms thinking-off,thinking-on
 .venv/Scripts/python.exe -m prefix_mortality.vm23 run --experiment vm2 --url URL --hypothesis H-M2V32 --family qwen17 --model-dir DIR
 .venv/Scripts/python.exe -m prefix_mortality.summarize_vm23 --experiment vm3 --run RUN_ID
+.venv/Scripts/python.exe -m prefix_mortality.vm6 serve-args                       # vq06.toml's server args and env, as JSON
+.venv/Scripts/python.exe -m prefix_mortality.vm6 probe --url URL --adapter-dir DIR   # loads meow and woof, tokenizes; no chat, records nothing
+.venv/Scripts/python.exe -m prefix_mortality.vm6 run --url URL --cell controls --model-dir DIR --adapter-dir DIR --serve-log FILE [--work-dir DIR]   # or a vm6.toml id; UNREGISTERED, refuses
+.venv/Scripts/python.exe -m prefix_mortality.summarize_vm6 --run RUN_ID
 .venv/Scripts/python.exe -m prefix_mortality.m8 probe --url URL --hypothesis H-M8LD --family qwen --task-ids 12,18 --turns 4
 .venv/Scripts/python.exe -m prefix_mortality.m8 run --url URL --hypothesis H-M8LD --family qwen --c 6 --model-path PATH
 .venv/Scripts/python.exe -m prefix_mortality.summarize_m8 --run RUN_ID            # --config m8l for runs under config/m8l.toml
@@ -139,7 +143,11 @@ request store across days; records name the config they hashed); `config/m5.toml
 full, then compacted at its midpoint by a `trim` or a `summary`, M1's two rules plus the `--cache-reuse`
 walk); `config/m6.toml` for model switch and restart (`m6` driver: it starts and stops the server itself
 through `procs.Subprocess` from `--server-argv`, router cells with child B pinned in that file, a
-restart cell with `--slot-save-path`; records carry a process generation, never the command line).
+restart cell with `--slot-save-path`; records carry a process generation, never the command line);
+`config/vq06.toml` for the adapter controls (the `qwen06` family served with adapters: the server's
+arguments and environment, the two adapters' pins, the output check) and `config/vm6.toml` as well for
+the five adapter cells (`vm6` driver: one freshly started server per cell, adapters loaded and
+reloaded in place at run time, records name folders by label; both files UNREGISTERED).
 Every llama.cpp experiment's `run` also refuses a server that does not report the number of
 slots its hypothesis requires; `m7 run` and `m4 run` refuse one that reports no slot context, and send
 no trial whose anchor does not fit it. `m4` sends nothing inside a gap but one `GET /props` at its
@@ -153,7 +161,7 @@ in the fixture's provenance, so editing it turns `tests/test_base_prefix.py` red
 
 ## Layout
 `src/prefix_mortality/` — `hashing` · `rng` · `seal` · `ledger_check` · `lint_scope` (chassis) ·
-`config` (seal, controls, m1, m2, m3, m4, m5, m6, m7, m8, engines, vllm, vm1, vm2, vm3, l17, m1q17; `FAMILY_FILES` and the
+`config` (seal, controls, m1, m2, m3, m4, m5, m6, m7, m8, engines, vllm, vm1, vm2, vm3, l17, m1q17, vq06, vm6; `FAMILY_FILES` and the
 family-file loaders `load_l17_config` / `load_vfamily_config` for later families) · `nonce` · `manifest` · `llamacpp` (engine client) ·
 `record` (request log) · `clock` (time as the drivers read it) · `controls` (driver) · `summarize` (the rules, and the recomputation) · `edits`
 (one word replaced at a named site) · `m1` (driver) · `summarize_m1` (its rules, and the recomputation)
@@ -171,10 +179,12 @@ pinned server's slot and prompt-cache policy as a pure predictor; the `--cache-r
 `summarize_m8` (lifespan on recorded runs: the policy over the stored token lists, per-conversation
 share and deaths) · `m5`, `summarize_m5` (rebuild: full then compacted, prefix/threshold/walk) ·
 `procs` (a server process under the driver: start, health, stop, generation) · `m6`, `summarize_m6`
-(model switch through the router, restart with slot save/restore).
+(model switch through the router, restart with slot save/restore) · `vm6`, `summarize_vm6` (adapters
+on V: the qwen06 controls and five adapter cells, one block rule over the adapter's key).
 `config/` — `seal.toml`, `controls.toml`, `m1.toml`, `m2.toml`, `m3.toml`, `m4.toml`, `m5.toml`,
 `m6.toml`, `m7.toml`, `m8.toml`, `m8l.toml`, `engines.toml`, `vllm.toml`, `vm1.toml`, `l17.toml`,
-`m1q17.toml`, `vm2.toml`, `vm3.toml`, `lsm3.toml`, `vsm3.toml`, `m1sm3.toml`, `vm1sm3.toml`.
+`m1q17.toml`, `vm2.toml`, `vm3.toml`, `lsm3.toml`, `vsm3.toml`, `m1sm3.toml`, `vm1sm3.toml`, `vq06.toml`,
+`vm6.toml`.
 `ledger/` — `ledger.md`, `predictions/`.
 `corpus/` — `base_prefix/tau2-airline/`, `recorded/tau2-airline-claude-3-7-sonnet/` (50 simulations +
 `provenance.json`), `live/`, `requests/`, `MANIFEST.json`. `tools/` —
