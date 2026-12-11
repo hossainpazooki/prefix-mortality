@@ -42,9 +42,12 @@ length and the reach of its two source readings corrected, three sentences recas
 (descriptive) corrects two sentences: in 0041, a conversation's first request carries the system
 text and the tools alone, and after the first conversation its reuse is one below its length; in
 0033, each cell of the table holds 5 trials, not 10. Entry 0056 registers the controls of a fifth
-family on vLLM, Qwen3-0.6B served with two public LoRA adapters (`config/vq06.toml`), not run;
+family on vLLM, Qwen3-0.6B served with two public LoRA adapters (`config/vq06.toml`);
 entry 0057 registers five hypotheses on adapters and the prefix cache (`config/vm6.toml`): `H-M1VA32`,
-`H-M6VX32`, `H-M6VN32`, `H-M6VP32` and `H-M6VS32`, `[STRETCH]`, to run after those controls pass.
+`H-M6VX32`, `H-M6VN32`, `H-M6VP32` and `H-M6VS32`, `[STRETCH]` until entry 0058.
+Entry 0058 states their results `[BASELINE]`: the controls pass, 5 of 5 trials, and all five
+hypotheses held, 50 of 50 trials and 215 of 215 requests; the records and requests are committed
+beside it.
 
 ## Rules
 - The chassis is copied from lag-ladder, not shared. Never import `lag_ladder`, `linear_ceiling` or

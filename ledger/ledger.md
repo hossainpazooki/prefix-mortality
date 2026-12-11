@@ -40,11 +40,11 @@ numerator nor a denominator. It is never written as a zero.
 | H-M6LA | On llama.cpp `b11235` in router mode with `--models-max 4`, the base request sent to child A, its messages to child B, then A again: B reuses nothing, and A again reuses *n* − 1 — a model switch ends the match for the request that switched and not for the one that switches back, while the child stays loaded. | entry 0040 | HELD |
 | H-M6LB | The same with `--models-max 1`: loading B unloads A, and A again reuses 0. | entry 0040 | HELD |
 | H-M6LR | On llama.cpp `b11235` with one slot and `--slot-save-path`, the base request resent after the process is stopped and started reuses 0; with the slot saved before the stop and restored after, *n* − 1. | entry 0040 | HELD |
-| H-M1VA32 | On vLLM `b6d8e8af` (CPU backend) started with `--block-size 32` and serving the `qwen06` family with adapters (0056), a request under the adapter `meow` that differs from an earlier one under `meow` at token *d* reads cached = floor(min(*d*, *n* − 1)/32)·32 and creates floor(*n*/32)·32 minus that. | entry 0057 | unresolved |
-| H-M6VX32 | On the same server, the same bytes sent under one identity, then another, then the first again (the base model and an adapter, or two adapters): under the second the request reads 0, and under the first again floor((*n* − 1)/32)·32 — a change of identity ends the match for the request that switched and not for the one that switches back. | entry 0057 | unresolved |
-| H-M6VN32 | On the same server, the same bytes under `meow`, then under a second name loaded from Meow's path, then `meow` again: the second name reads 0 though its weights are Meow's, and `meow` again reads floor((*n* − 1)/32)·32. | entry 0057 | unresolved |
-| H-M6VP32 | On the same server, a name reloaded in place from another adapter's path: the same bytes resent under it read 0, and an after-check on a fresh body finds its output equal to the other adapter's; reloaded in place from the first path again, the same bytes read floor((*n* − 1)/32)·32. | entry 0057 | unresolved |
-| H-M6VS32 | On the same server, a name reloaded in place from the same folder after the folder's files were replaced by another adapter's: the same bytes resent under it read floor((*n* − 1)/32)·32, its prefix blocks the ones computed under the old weights. | entry 0057 | unresolved |
+| H-M1VA32 | On vLLM `b6d8e8af` (CPU backend) started with `--block-size 32` and serving the `qwen06` family with adapters (0056), a request under the adapter `meow` that differs from an earlier one under `meow` at token *d* reads cached = floor(min(*d*, *n* − 1)/32)·32 and creates floor(*n*/32)·32 minus that. | entry 0057 | HELD |
+| H-M6VX32 | On the same server, the same bytes sent under one identity, then another, then the first again (the base model and an adapter, or two adapters): under the second the request reads 0, and under the first again floor((*n* − 1)/32)·32 — a change of identity ends the match for the request that switched and not for the one that switches back. | entry 0057 | HELD |
+| H-M6VN32 | On the same server, the same bytes under `meow`, then under a second name loaded from Meow's path, then `meow` again: the second name reads 0 though its weights are Meow's, and `meow` again reads floor((*n* − 1)/32)·32. | entry 0057 | HELD |
+| H-M6VP32 | On the same server, a name reloaded in place from another adapter's path: the same bytes resent under it read 0, and an after-check on a fresh body finds its output equal to the other adapter's; reloaded in place from the first path again, the same bytes read floor((*n* − 1)/32)·32. | entry 0057 | HELD |
+| H-M6VS32 | On the same server, a name reloaded in place from the same folder after the folder's files were replaced by another adapter's: the same bytes resent under it read floor((*n* − 1)/32)·32, its prefix blocks the ones computed under the old weights. | entry 0057 | HELD |
 
 ## Entries
 
@@ -3034,3 +3034,74 @@ A hypothesis's run goes through every trial: a prediction that is not met is a r
 
 **Status.** `H-M1VA32`, `H-M6VX32`, `H-M6VN32`, `H-M6VP32` and `H-M6VS32` are `[STRETCH]`: registered,
 not run. They run after the controls of 0056 pass, in the order of the table.
+
+### 0058 — 2026-12-10 — Adapters and the prefix cache: the controls of 0056 pass and the five hypotheses of 0057 held
+
+prior-entries-sha256: e3336346cfc6b0ec98bc8396b034672154542fc4e264a1e2b2e174c06afa77c9
+
+verdict: H-M1VA32 = HELD
+
+verdict: H-M6VX32 = HELD
+
+verdict: H-M6VN32 = HELD
+
+verdict: H-M6VP32 = HELD
+
+verdict: H-M6VS32 = HELD
+
+**Outcome** `[BASELINE]`. The controls of 0056 and the five cells of 0057 ran at commit `45ba341` on
+2026-12-10, on vLLM `b6d8e8af` (CPU backend), the controls first and then the cells in the order of
+0057's table, each on a freshly started server. Their records and the 215 request files they name are
+committed beside this entry; the records, by sha256:
+
+| record | sha256 |
+|---|---|
+| `corpus/live/vq06/20261210T054654Z-qwen06-controls.jsonl` | `3eaab65d4bf578ddaa929d4f14742bcce3e16a99a42a76341b467d373a8f6a33` |
+| `corpus/live/vm6/20261210T183958Z-qwen06-H-M1VA32.jsonl` | `411b2536920430b6982b8d6ed85e89c1b0c65afa078f052f507b146476f49d28` |
+| `corpus/live/vm6/20261210T185929Z-qwen06-H-M6VX32.jsonl` | `92bb08a7f604aa449643f374d87f8066eac9f414c86e5b576079027f3e78fd6e` |
+| `corpus/live/vm6/20261210T192959Z-qwen06-H-M6VN32.jsonl` | `a5aeaeb78e26e221dd6995fc6d919b181593b2b83a4bdd4cd939f422d426371a` |
+| `corpus/live/vm6/20261210T193925Z-qwen06-H-M6VP32.jsonl` | `a2e95ae0c309e9bf22bb9e98945c49577dd8c250b5f6cf85abb846cbfdb4a125` |
+| `corpus/live/vm6/20261210T201645Z-qwen06-H-M6VS32.jsonl` | `07acfca06d1249f94e8667538470e0fc675b00fc217db8a6f8b5cbab040023b4` |
+
+Every figure below is from `summarize_vm6 --run` on those files, which reproduces each driver's
+report; each record holds the trials and requests 0056 and 0057 register, counted from the records.
+
+| | controls | `H-M1VA32` | `H-M6VX32` | `H-M6VN32` | `H-M6VP32` | `H-M6VS32` |
+|---|---|---|---|---|---|---|
+| run | `20261210T054654Z…` | `20261210T183958Z…` | `20261210T185929Z…` | `20261210T192959Z…` | `20261210T193925Z…` | `20261210T201645Z…` |
+| outcome | PASS | ALL MATCH | ALL MATCH | ALL MATCH | ALL MATCH | ALL MATCH |
+| trials matching | 5 of 5 | 15 of 15 | 20 of 20 | 5 of 5 | 5 of 5 | 5 of 5 |
+| requests on the rule | 65 of 65 | 30 of 30 | 60 of 60 | 15 of 15 | 50 of 50 | 60 of 60 |
+| most KV blocks between a source and its hit | 0 | 0 | 153 | 153 | 612 | 0 |
+
+**Verdict.** In every control trial the base model's output differs from `meow`'s and from `woof`'s,
+`meow`'s from `woof`'s, and `meow` equals `meow-twin`, so the controls pass and the cells ran. Every
+trial of the five cells matches, within 0056's KV budget of 863 blocks; in `H-M6VP32` every trial's
+crossed reading is (0, Woof). By the rule of 0057, all five hypotheses are `HELD`.
+
+**What `H-M6VS32` shows, and what it infers.** The counter shows that the counted request read its prefix
+blocks after the in-place reload from the same folder: cached 4,864, which is floor((*n* − 1)/32)·32 for
+its *n* of 4,868 to 4,871, in 5 of 5. The cold after-check shows that the name then served Woof's
+weights: equal to `woof` and different from `meow` in 5 of 5. That the counted request computed its
+uncached tail with Woof's weights on blocks computed with Meow's is inferred from those two and the
+source (0057); the gap row, registered as descriptive, does not decide it. It is consistent with it: at
+the first generated token the counted request differs from `meow` cold by 5.29e-4 to 1.17e-3 and from
+`woof` cold by 5.51e-4 to 1.32e-3, while `meow` read from the cache equals `meow` cold (0 in every
+trial).
+
+**The cap at *n* − 1.** 0057 asked whether any read had a prompt length that is a multiple of 32. Two
+did, by chance of their nonces: an exact resend under `woof` (`H-M6VX32`, trial 12) and one under `meow`
+(`H-M6VN32`, trial 5). Each has *n* 4,864, cached 4,832 and created 32. With no cap they would read
+4,864. Both read 4,832, as the cap predicts, not 4,864; neither was arranged, so no registered run was
+designed to test the cap.
+
+**Two notes on 0056 and 0057.** These are notes, and nothing above them is changed.
+- 0056 puts the `--max-loras` names in "GPU-side slots". This run is on CPU, and the slots are the CPU
+  runner's own. The source calls them "GPU LoRA slots" (`vllm/lora/worker_manager.py` l.282 at the pin).
+- The crossed reading's counter has a third value, `other`, for a counter that is neither 0 nor the
+  full floor((*n* − 1)/32)·32 (`summarize_vm6.crossed`). 0057's table does not show it, and a trial
+  that read it would not match. No trial read it.
+
+**Status.** `H-M1VA32`, `H-M6VX32`, `H-M6VN32`, `H-M6VP32` and `H-M6VS32` are `HELD` `[BASELINE]`, and
+the controls of 0056 are `[BASELINE]`. `[VALIDATED]` waits on an independent refuter (rule 5, entry
+0008). Twenty-four validated hypotheses stand.
